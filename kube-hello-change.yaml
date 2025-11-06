@@ -1,0 +1,103 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-flask-change-service
+spec:
+  selector:
+    app: hello-python
+  ports:
+  - protocol: "TCP"
+    port: 8080
+    targetPort: 8080
+  type: LoadBalancer
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-python
+  label : appd
+spec:
+  selector:
+    matchLabels:
+      app: hello-python
+  replicas: 3
+  template:
+    metadata:
+      labels:
+        app: hello-python
+    spec:
+      initContainers:
+      - name: appd-python-init
+        command:
+        - cp
+        - -r
+        - /opt/appdynamics/.
+        - /opt/temp
+        image: docker.io/appdynamics/python-agent-init:23.5.1
+        imagePullPolicy: Always
+        volumeMounts:
+        - mountPath: /opt/temp
+          name: appd-python-init
+      containers:
+      - image: docker.io/niks619/hello-flask:2.0 
+        command: ["/bin/sh"]
+        args: ["-c", "/opt/appdynamics-python/run-with-agent.sh"]
+        imagePullPolicy: Always
+        name: "flask-change"
+        env:
+        - name: APP_ENTRY_POINT
+          value: "python3 ./app.py"
+        - name: APPDYNAMICS_AGENT_VERSION
+          # Use latest version from https://pypi.org/project/appdynamics/#history
+          value: 23.5.1.5986
+        - name: APPDYNAMICS_AGENT_TIER_NAME
+          value: "billing-python"
+        - name: APPDYNAMICS_AGENT_REUSE_NODE_NAME
+          value: "true"
+        - name: APPDYNAMICS_AGENT_REUSE_NODE_NAME_PREFIX
+          value: "Python"
+        - name: APPDYNAMICS_AGENT_ACCOUNT_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              key: access-key
+              name: appd-agent-secret
+        envFrom:
+          - configMapRef:
+              name: appd-python-config
+        ports:
+        - containerPort: 8080
+        volumeMounts:
+          - mountPath: /opt/appdynamics-python
+            name: appd-python-init
+      - name: proxy
+        image: docker.io/appdynamics/dl-proxy:23.5.1
+        imagePullPolicy: Always
+        env:
+          - name: APPDYNAMICS_DEBUG_LOG
+            value: "on"
+          - name: APPDYNAMICS_LOGGING_LEVEL
+            value: "debug"
+          - name: APPDYNAMICS_TCP_COMM_HOST
+            value: "0.0.0.0"
+          - name: APPDYNAMICS_TCP_COMM_PORT
+            value: "9091"
+          - name: APPDYNAMICS_TCP_PORT_RANGE
+            value: "10000-10100"
+        ports:
+          - containerPort: 9091
+            protocol: TCP
+        resources:
+           limits:
+             cpu: 500m
+             memory: 900M
+           requests:
+             cpu: 400m
+             memory: 600M
+      volumes:
+          - name: appd-python-init
+            emptyDir: {}
+      restartPolicy: Always
+        
+   
+        
